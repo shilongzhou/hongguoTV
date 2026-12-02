@@ -33,6 +33,7 @@ import com.hongguotv.core.*
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import org.json.JSONObject
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 private const val PLAYBACK_PREPARATION_MILLIS = 20_000L
@@ -3152,6 +3153,7 @@ class MainActivity : Activity() {
                     isFocusable = false
                 }
             playerView = view
+            attachPlayerGestures(view)
             root.addView(view, FrameLayout.LayoutParams(-1, -1, Gravity.CENTER))
             view.post { if (playerView === view) applyVideoRotation() }
             persistentBar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
@@ -4733,6 +4735,57 @@ class MainActivity : Activity() {
             !(if (playbackReady) player?.playWhenReady ?: requestedAutoplay else requestedAutoplay)
         )
 
+    // 播放页手势：单击暂停/播放，左右滑快进快退，上下滑切换上下集（对齐手机短剧交互）。
+    // 仅在播放页且无弹窗/选集面板时响应，避免与遥控器焦点导航冲突。
+    private fun attachPlayerGestures(view: View) {
+        // PlayerView 初始化时可能重设自身触摸监听，故延迟到 attach 完成后再设置，避免被覆盖。
+        view.post {
+            if (playerView !== view) return@post
+            val detector = GestureDetector(this, object : GestureDetector.SimpleOnGestureListener() {
+                override fun onDown(e: MotionEvent): Boolean = true
+
+                override fun onSingleTapConfirmed(e: MotionEvent): Boolean {
+                    if (foreground && screen == "player" && !playerModalOpen() && episodePanel == null) {
+                        val willPlay = !(if (playbackReady) player?.playWhenReady ?: requestedAutoplay else requestedAutoplay)
+                        togglePlayback()
+                        showHud()
+                        Toast.makeText(this@MainActivity, if (willPlay) "播放" else "暂停", Toast.LENGTH_SHORT).show()
+                    }
+                    return true
+                }
+
+                override fun onFling(
+                    e1: MotionEvent?, e2: MotionEvent, velocityX: Float, velocityY: Float
+                ): Boolean {
+                    if (foreground && screen == "player" && !playerModalOpen() && episodePanel == null) {
+                        val start = e1 ?: return false
+                        val dx = e2.x - start.x
+                        val dy = e2.y - start.y
+                        if (abs(dy) > abs(dx) && abs(dy) > 60) {
+                            // 上滑 → 下一集，下滑 → 上一集
+                            val next = if (dy < 0) 1 else -1
+                            skipEpisode(next)
+                            Toast.makeText(this@MainActivity, if (next > 0) "下一集" else "上一集", Toast.LENGTH_SHORT).show()
+                            return true
+                        }
+                        if (abs(dx) > abs(dy) && abs(dx) > 60) {
+                            // 右滑 → 快进，左滑 → 快退；repeat=0 固定 10 秒步长
+                            seek(if (dx > 0) 1 else -1, 0)
+                            Toast.makeText(this@MainActivity, if (dx > 0) "快进 10 秒" else "快退 10 秒", Toast.LENGTH_SHORT).show()
+                            return true
+                        }
+                    }
+                    return false
+                }
+            })
+            view.setOnTouchListener { v, event ->
+                val handled = detector.onTouchEvent(event)
+                if (event.actionMasked == MotionEvent.ACTION_UP && !handled) v.performClick()
+                handled
+            }
+        }
+    }
+
     private fun seekTo(position: Long) {
         val p = player ?: return
         if (!playbackReady || p.duration <= 0) return
@@ -5524,8 +5577,9 @@ class MainActivity : Activity() {
             showCatalog()
             return
         }
-        // Navigation is the outermost level on every page, including the scan action.
-        if (screen == "catalog" && catalogShell?.hasNavigationFocus == true) {
+        // 首页(tab 0)与导航栏同属顶层：按返回直接弹确认退出，
+        // 不再要求焦点先回到导航（原设计第一次返回只聚焦导航，看起来像"没退出"）。
+        if (screen == "catalog" && (tab == 0 || catalogShell?.hasNavigationFocus == true)) {
             confirmExit()
             return
         }

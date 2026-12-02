@@ -62,8 +62,9 @@ android {
     }
     buildTypes {
         getByName("debug") {
-            applicationIdSuffix = ".debug"
-            versionNameSuffix = "-debug.20261114"
+            // 交付正式包名：去掉 .debug 后缀，便于直接替换官方版、桌面只留一个图标。
+            // applicationIdSuffix = ".debug"
+            // versionNameSuffix = "-debug.20261114"
             manifestPlaceholders["appLabel"] = "hongguoTV"
         }
         getByName("release") {
